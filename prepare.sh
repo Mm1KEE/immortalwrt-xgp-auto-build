@@ -22,6 +22,9 @@ fi
 # Reuse the ImmortalWrt commit recorded on the running XGP firmware.
 git checkout --detach 8f6bf3907696dc7de78d1da5e25e0fda223497e8 || { echo "ImmortalWrt checkout failed"; exit 1; }
 
+# Shared PID1 crash patch, also used by the manual single-package builder.
+python3 ../scripts/package_forensics.py patch . || { echo "procd forensics baseline/patch failed"; exit 1; }
+
 echo "add feeds"
 cat feeds.conf.default > feeds.conf
 echo "" >> feeds.conf

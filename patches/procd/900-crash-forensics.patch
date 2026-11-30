@@ -1,0 +1,176 @@
+--- a/signal.c
++++ b/signal.c
+@@ -18,11 +18,10 @@
+ #include <unistd.h>
+ 
+ #include "procd.h"
++#include "crash-forensics.h"
+ 
+ static void do_reboot(void)
+ {
+-	LOG("reboot\n");
+-	fflush(stderr);
+ 	sync();
+ 	sleep(2);
+ 	reboot(RB_AUTOBOOT);
+@@ -63,7 +62,12 @@
+ 
+ static void signal_crash(int signal, siginfo_t *siginfo, void *data)
+ {
+-	ERROR("Rebooting as procd has crashed\n");
++	if (crash_busy) {
++		reboot(RB_AUTOBOOT);
++		while (1) ;
++	}
++	crash_busy = 1;
++	crash_report(signal, siginfo, data);
+ 	do_reboot();
+ }
+ 
+@@ -92,6 +96,11 @@
+ 	sigaction(SIGUSR1, &sa_shutdown, NULL);
+ 	sigaction(SIGUSR2, &sa_shutdown, NULL);
+ 	sigaction(SIGPWR, &sa_shutdown, NULL);
++	/* Allocate nothing on the failing stack. Keep the normal stack if setup fails. */
++	stack_t alt = { .ss_sp = crash_altstack, .ss_size = sizeof(crash_altstack) };
++	if (!sigaltstack(&alt, NULL))
++		sa_crash.sa_flags |= SA_ONSTACK;
++	crash_kmsg = open("/dev/kmsg", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+ 	sigaction(SIGSEGV, &sa_crash, NULL);
+ 	sigaction(SIGBUS, &sa_crash, NULL);
+ 	sigaction(SIGHUP, &sa_dummy, NULL);
+--- /dev/null
++++ b/crash-forensics.h
+@@ -0,0 +1,132 @@
++/* SPDX-License-Identifier: LGPL-2.1-only
++ * Best-effort Linux crash evidence. No allocation/stdio/stack unwinding here.
++ * The existing sync/sleep/reboot tail in signal.c remains authoritative.
++ */
++#ifndef PROCD_CRASH_FORENSICS_H
++#define PROCD_CRASH_FORENSICS_H
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <sys/stat.h>
++#include <ucontext.h>
++
++static volatile sig_atomic_t crash_busy;
++static int crash_kmsg = -1;
++static unsigned char crash_altstack[65536] __attribute__((aligned(16)));
++
++struct crash_buf { char bytes[1024]; size_t used; };
++static void crash_text(struct crash_buf *b, const char *s)
++{
++	while (*s && b->used < sizeof(b->bytes))
++		b->bytes[b->used++] = *s++;
++}
++static void crash_number(struct crash_buf *b, uint64_t n, unsigned base)
++{
++	char tmp[32];
++	unsigned i = 0;
++	do { tmp[i++] = "0123456789abcdef"[n % base]; n /= base; } while (n);
++	while (i && b->used < sizeof(b->bytes)) b->bytes[b->used++] = tmp[--i];
++}
++static void crash_signed(struct crash_buf *b, int n)
++{
++	if (n < 0) crash_text(b, "-");
++	crash_number(b, n < 0 ? (uint64_t)(-(int64_t)n) : (uint64_t)n, 10);
++}
++static void crash_hex(struct crash_buf *b, uint64_t n)
++{
++	crash_text(b, "0x"); crash_number(b, n, 16);
++}
++/* Bound retries even for an interrupted or permanently wedged sink. O_NONBLOCK
++ * cannot prevent a regular-file I/O stall; this is NOT a persistence guarantee. */
++static int crash_write(int fd, const char *s, size_t len)
++{
++	unsigned attempts = 0;
++	while (len && attempts++ < 128) {
++		ssize_t n = write(fd, s, len);
++		if (n < 0 && errno == EINTR) continue;
++		if (n <= 0) return -1;
++		s += n; len -= (size_t)n;
++	}
++	return len ? -1 : 0;
++}
++/* Never create directories/files from PID1. Require an already-mounted SSD
++ * (different device from /mnt), no symlink components below /mnt/ssd0, and an
++ * existing regular log on that device. This permits mounts arriving after boot.
++ * /mnt itself is trusted root-controlled configuration. */
++static int crash_ssd(void)
++{
++	int root = -1, mount = -1, dir = -1, logs = -1, out = -1;
++	struct stat r, m, f;
++	root = open("/mnt", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	mount = open("/mnt/ssd0", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (root < 0 || mount < 0 || fstat(root, &r) || fstat(mount, &m) || r.st_dev == m.st_dev)
++		goto done;
++	dir = openat(mount, "hermes_arm64", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (dir < 0) goto done;
++	logs = openat(dir, "logs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (logs < 0) goto done;
++	out = openat(logs, "procd-crash.log", O_WRONLY | O_APPEND | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++	if (out >= 0 && (fstat(out, &f) || !S_ISREG(f.st_mode) || f.st_dev != m.st_dev)) {
++		close(out); out = -1;
++	}
++ done:
++	if (logs >= 0) close(logs);
++	if (dir >= 0) close(dir);
++	if (mount >= 0) close(mount);
++	if (root >= 0) close(root);
++	return out;
++}
++static void crash_header(struct crash_buf *b, int signo, siginfo_t *si, void *context, int ssd)
++{
++	crash_text(b, "\nprocd: Rebooting as procd has crashed\nprocd-crash-v1 rebooting sink=");
++	crash_text(b, ssd ? "ssd" : "kmsg");
++	crash_text(b, " signo="); crash_signed(b, signo);
++	crash_text(b, " code="); crash_signed(b, si ? si->si_code : 0);
++	crash_text(b, " addr="); crash_hex(b, si ? (uintptr_t)si->si_addr : 0);
++#if defined(__aarch64__)
++	if (context) {
++		ucontext_t *uc = context;
++		crash_text(b, " pc="); crash_hex(b, uc->uc_mcontext.pc);
++		crash_text(b, " lr="); crash_hex(b, uc->uc_mcontext.regs[30]);
++		crash_text(b, " sp="); crash_hex(b, uc->uc_mcontext.sp);
++		crash_text(b, " fp="); crash_hex(b, uc->uc_mcontext.regs[29]);
++		crash_text(b, " pstate="); crash_hex(b, uc->uc_mcontext.pstate);
++	}
++#else
++	(void)context;
++	crash_text(b, " registers=unsupported-arch");
++#endif
++	crash_text(b, "\nmaps-begin /proc/self/maps\n");
++}
++static void crash_report(int signo, siginfo_t *si, void *context)
++{
++	struct crash_buf b = { .used = 0 };
++	char maps[512];
++	int ssd = crash_ssd(), out = ssd;
++	unsigned reads = 0;
++	int fd;
++	if (crash_kmsg < 0)
++		crash_kmsg = open("/dev/kmsg", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
++	if (out < 0) out = crash_kmsg;
++	crash_header(&b, signo, si, context, ssd >= 0);
++	if (out >= 0 && crash_write(out, b.bytes, b.used) && ssd >= 0) {
++		out = crash_kmsg;
++		b.used = 0; crash_header(&b, signo, si, context, 0);
++		if (out >= 0) crash_write(out, b.bytes, b.used);
++	}
++	fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
++	if (fd >= 0) {
++		while (out >= 0 && reads++ < 32) {
++			ssize_t n = read(fd, maps, sizeof(maps));
++			if (n < 0 && errno == EINTR) continue;
++			if (n <= 0 || crash_write(out, maps, (size_t)n)) break;
++		}
++		close(fd);
++	}
++	if (out >= 0) {
++		static const char end[] = "\nmaps-end (may be truncated)\n";
++		crash_write(out, end, sizeof(end) - 1);
++	}
++	if (ssd >= 0) close(ssd);
++}
++#endif
