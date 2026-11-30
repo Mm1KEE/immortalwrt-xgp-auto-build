@@ -77,12 +77,14 @@ def apply_patch(tree):
     if run(['git', 'rev-parse', 'HEAD'], tree) != UPSTREAM:
         raise ValueError('patch requires exact pinned ImmortalWrt commit')
     check_sources(tree)
-    dest = tree / 'package/system/procd/patches/900-crash-forensics.patch'
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    patch = ROOT / 'patches/procd/900-crash-forensics.patch'
-    if dest.exists() and dest.read_bytes() != patch.read_bytes():
-        raise ValueError('conflicting crash patch already present')
-    shutil.copyfile(patch, dest)
+    dest_dir = tree / 'package/system/procd/patches'
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    # Ordered set: forensics dumper first, then the small upstream backports.
+    for patch in sorted((ROOT / 'patches/procd').glob('*.patch')):
+        dest = dest_dir / patch.name
+        if dest.exists() and dest.read_bytes() != patch.read_bytes():
+            raise ValueError(f'conflicting procd patch already present: {patch.name}')
+        shutil.copyfile(patch, dest)
     makefile = tree / 'package/system/procd/Makefile'
     text = makefile.read_text()
     if 'PKG_RELEASE:=1\n' not in text:
@@ -190,7 +192,8 @@ def build(package):
                 'procd_source_commit': PROCD, 'installed_builder_reference': '9614a48ef63519596e6b6db411f4a274f9108ca6',
                 'resolved_feeds': feeds, 'feeds_policy': 'No feeds fetched/installed: procd closure is in core. Original image feeds unavailable; not an original-image reproduction.',
                 'baseline_sources': BASELINE, 'abi_config_required': ABI_CONFIG,
-                'diagnostic_changes': ['procd release 1.forensics1', 'CONFIG_DEBUG=y', 'GNU strip instead of sstrip for verifiable code segments'],
+                'diagnostic_changes': ['procd release 1.forensics1', 'CONFIG_DEBUG=y', 'GNU strip instead of sstrip for verifiable code segments',
+                                      'backports: 89452657 trigger free on service delete, 2630deeb/a68677a6 non-string respawn/watchdog guards'],
                 'status': 'preparing'}
     (out / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     shutil.copy2(tree / 'feeds.conf.default', out / 'feeds.conf.unresolved-reference')

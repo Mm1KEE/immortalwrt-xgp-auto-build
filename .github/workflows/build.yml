@@ -59,10 +59,12 @@ jobs:
         run: |
           ./build.sh
       - name: Archive matching base-image procd symbols
+        continue-on-error: true
         run: |
-          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/base
           mkdir -p release_assets
-          tar -czf release_assets/procd-forensics-base.tar.gz -C image-symbols/base .
+          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/base || echo "collect-image failed; keeping the image build"
+          if [ -d image-symbols/base ]; then tar -czf release_assets/procd-forensics-base.tar.gz -C image-symbols/base . || true; fi
+          cp immortalwrt/bin/targets/rockchip/armv8/packages/procd_*.ipk release_assets/procd-forensics-base.ipk || true
       - name: Prepare release assets
         run: |
           mkdir -p release_assets
@@ -78,9 +80,12 @@ jobs:
         run: |
           ./build-istore.sh
       - name: Archive matching iStore-image procd symbols
+        continue-on-error: true
         run: |
-          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/istore
-          tar -czf release_assets/procd-forensics-istore.tar.gz -C image-symbols/istore .
+          mkdir -p release_assets
+          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/istore || echo "collect-image failed; keeping the istore build"
+          if [ -d image-symbols/istore ]; then tar -czf release_assets/procd-forensics-istore.tar.gz -C image-symbols/istore . || true; fi
+          cp immortalwrt/bin/targets/rockchip/armv8/packages/procd_*.ipk release_assets/procd-forensics-istore.ipk || true
       - name: Prepare istore release assets
         run: |
           mkdir -p release_assets

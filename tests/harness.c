@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <ucontext.h>
@@ -17,6 +18,7 @@
 static char output[65536];
 static size_t used;
 static int absent, same_device, bad_component, interrupted, short_write, blocked;
+static int core_enabled, core_armed, core_raised;
 static int maps_left, syncs, sleeps, reboots, write_calls;
 static jmp_buf escape;
 static int fake_open(const char *path, int flags, ...)
@@ -35,6 +37,7 @@ static int fake_openat(int dir, const char *path, int flags, ...)
     if (bad_component) return -1;
     if (dir == 10) { assert(!strcmp(path, "hermes_arm64")); return 14; }
     if (dir == 14) { assert(!strcmp(path, "logs")); return 15; }
+    if (dir == 15 && !strcmp(path, "procd-core-enable")) return core_enabled ? 17 : -1;
     assert(dir == 15 && !strcmp(path, "procd-crash.log"));
     assert((flags & (O_APPEND | O_NONBLOCK)) == (O_APPEND | O_NONBLOCK));
     return 16;
@@ -43,7 +46,7 @@ static int fake_fstat(int fd, struct stat *st)
 {
     memset(st, 0, sizeof(*st));
     st->st_dev = fd == 11 || same_device ? 1 : 2;
-    st->st_mode = fd == 16 ? S_IFREG | 0600 : S_IFDIR | 0700;
+    st->st_mode = (fd == 16 || fd == 17) ? S_IFREG | 0600 : S_IFDIR | 0700;
     return 0;
 }
 static int fake_close(int fd) { (void)fd; return 0; }
@@ -74,7 +77,28 @@ static int alt_failed, crash_actions;
 static pid_t fake_getpid(void) { return 1; }
 static void (*fake_signal(int signo, void (*handler)(int)))(int)
 {
-    assert(signo == SIGPIPE && handler == SIG_IGN); return SIG_IGN;
+    if (signo == SIGPIPE) { assert(handler == SIG_IGN); return SIG_IGN; }
+    assert(signo == SIGSEGV && handler == SIG_DFL);
+    core_armed |= 2;
+    return SIG_DFL;
+}
+static int fake_setrlimit(int res, const struct rlimit *rl)
+{
+    assert(res == RLIMIT_CORE && rl->rlim_cur == RLIM_INFINITY);
+    core_armed |= 1;
+    return 0;
+}
+static int fake_sigprocmask(int how, const sigset_t *set, sigset_t *old)
+{
+    assert(how == SIG_UNBLOCK && !old && set);
+    core_armed |= 4;
+    return 0;
+}
+static int fake_raise(int signo)
+{
+    assert(signo == SIGSEGV);
+    core_raised = 1;
+    return 0; /* a real raise() would not return; the fallback reboot must still run */
 }
 static int fake_sigaltstack(const stack_t *ss, stack_t *old)
 {
@@ -107,6 +131,9 @@ typedef struct { struct { unsigned long regs[31], sp, pc, pstate; } uc_mcontext;
 #define signal(...) fake_signal(__VA_ARGS__)
 #define sigaltstack fake_sigaltstack
 #define sigaction(...) fake_sigaction(__VA_ARGS__)
+#define setrlimit fake_setrlimit
+#define sigprocmask fake_sigprocmask
+#define raise fake_raise
 #include "signal.c"
 
 static void run(int missing, int same, int bad, int intr, int partial, int block, int maps)
@@ -125,6 +152,19 @@ static void run(int missing, int same, int bad, int intr, int partial, int block
     assert(strstr(output, "signo=11 code=-6 addr=0xdeadbeef"));
     assert(strstr(output, "pc=0x1234 lr=0x5678 sp=0x9abc"));
     assert(used < 20000);
+}
+static void run_core(void)
+{
+    siginfo_t si = {0};
+    synthetic_context uc = {0};
+    absent = same_device = bad_component = interrupted = short_write = blocked = 0;
+    maps_left = 0; used = 0; syncs = sleeps = reboots = write_calls = 0;
+    crash_busy = 0; core_armed = core_raised = 0;
+    si.si_signo = SIGSEGV; si.si_code = 1; si.si_addr = (void *)(uintptr_t)0x8;
+    if (!setjmp(escape)) signal_crash(SIGSEGV, &si, &uc);
+    assert(core_armed == 7 && core_raised == 1); /* rlimit, SIG_DFL, unblock, raise */
+    assert(reboots == 1);                        /* fake raise returns: reboot fallback */
+    assert(strstr(output, "signo=11 code=1 addr=0x8"));
 }
 int main(void)
 {
@@ -146,6 +186,9 @@ int main(void)
     run(0, 0, 0, 0, 0, 1, 0); assert(strstr(output, "sink=kmsg"));
     run(0, 0, 0, 0, 0, 0, 10000); assert(strstr(output, "maps-end (may be truncated)"));
     run(1, 0, 0, 10000, 0, 0, 0); /* retry budget: no hang */
+    core_enabled = 1; run_core(); core_enabled = 0;
+    core_armed = core_raised = 0;
+    run(0, 0, 0, 0, 0, 0, 0); assert(core_armed == 0 && core_raised == 0); /* opt-in only */
     interrupted = 0; used = 0; maps_left = 0;
     crash_report(SIGBUS, NULL, NULL);
     assert(strstr(output, "signo=7 code=0 addr=0x0"));

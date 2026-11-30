@@ -1,0 +1,23 @@
+--- a/service/instance.c
++++ b/service/instance.c
+@@ -1313,7 +1313,10 @@ instance_config_parse(struct service_instance *in)
+ 		uint32_t vals[3] = { 3600, 5, 5};
+ 
+ 		blobmsg_for_each_attr(cur2, tb[INSTANCE_ATTR_RESPAWN], rem) {
+-			if ((i >= 3) && (blobmsg_type(cur2) == BLOBMSG_TYPE_STRING))
++			if (i >= 3)
++				break;
++
++			if (blobmsg_type(cur2) != BLOBMSG_TYPE_STRING)
+ 				continue;
+ 			vals[i] = atoi(blobmsg_get_string(cur2));
+ 			i++;
+@@ -1436,6 +1439,8 @@ instance_config_parse(struct service_instance *in)
+ 			if (i >= 2)
+ 				break;
+ 
++			if (blobmsg_type(cur2) != BLOBMSG_TYPE_STRING)
++				continue;
+ 			vals[i] = atoi(blobmsg_get_string(cur2));
+ 			i++;
+ 		}

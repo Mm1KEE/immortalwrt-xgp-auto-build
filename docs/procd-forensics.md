@@ -7,12 +7,21 @@
 - procd 源码固定 `42d3937654508b04da64969f9d764ac2ec411904`，包版本改为 `2024.12.22~42d39376-r1.forensics1`。
 - 目标 `rockchip/armv8`、`aarch64_generic`、musl 1.2.5、GCC 13.3.0。
 - 核对 libc 发布号、libubox/libubus ABI、udebug、json-c 等核心源版本与关键目标/加固配置；不满足就停止。不是任意 SDK 或跨固件兼容承诺。
+- 同包附带三个小回移（对 `42d3937` 原文 `git apply` 已验）：
+  - `901-service-trigger-free`：`89452657`，服务删除时立即清 trigger，避免 ifdown 期间触发器打回已删除的服务。
+  - `902-instance-param-type-guards`：`2630deeb` + `a68677a6`，respawn/watchdog 数组里非字符串条目直接跳过；原代码在 `i >= 3` 时会对非字符串条目越界写 `vals[i]`。
+  - 未回移 `faa5fc05`（stdio fd 泄漏）、`1bf77097`（valid 标记）、PR #68（cgroup 排空期二次 delete）：它们依赖 pinned 之后才有的代码，原文 apply 不通过。
+- 回移只做了 apply 与语法级验证，没有在真机或完整工具链下编译过。
 
 ## 崩溃时记录什么
 
 只处理 procd 原先已有的 SIGSEGV / SIGBUS 崩溃路径；正常 reboot 不会生成这种崩溃记录。没有改变正常关机逻辑。
 
-记录 `signo`、`si_code`、故障地址和 ARM64 `PC/LR/SP/FP/PSTATE`，以及最多约 16 KiB 的 `/proc/self/maps`。这不是完整调用栈或 core dump，也不是每次重启前的整机状态快照。保留原来的崩溃告警文字，输出头带 `procd-crash-v1` 和 `sink`。
+记录 `signo`、`si_code`、故障地址和 ARM64 `PC/LR/SP/FP/PSTATE`，以及最多约 16 KiB 的 `/proc/self/maps`。这不是完整调用栈或 core dump，也不是每次重启前的整机状态快照。
+
+日志标记保持原样：`signal_crash` 仍先调 `ERROR("Rebooting as procd has crashed")`，`do_reboot` 仍打 `LOG("reboot")` 并 `fflush(stderr)`；证据正文里也带同一句。宿主日志和以往事故报告都用这两行判定崩溃重启。
+
+**为什么非改 procd 不可**：arm64 内核默认 `show_unhandled_signals = 0`（`arch/arm64/kernel/traps.c:150`），且打印还要求 `unhandled_signal()` 为真（同文件 `:251`）；procd 自己装了 SIGSEGV/SIGBUS handler，两道门都过不了。本机实测该 sysctl 为 0，容器里人为触发空指针后 `host-messages.log` 也没有任何 segfault 行。所以外部监控拿不到故障地址，只能拿到崩溃前的 RSS/fd/日志。
 
 信号处理不使用 malloc、stdio 格式化、堆栈回溯、fork 或 shell；使用固定缓冲区与有界 read/write 重试。备用信号栈 64 KiB；初始化失败保留原栈；重复进入崩溃处理时直接请求原有重启。普通崩溃尾部仍为 `sync(); sleep(2); reboot(RB_AUTOBOOT);`。
 
@@ -39,6 +48,11 @@ chmod 0644 /mnt/ssd0/hermes_arm64/logs/procd-crash.log
 
 `touch` 不清空已有记录；若宿主没有 mountpoint，先用管理界面确认挂载，不跳过检查盲跑。可由用户按需要限制日志读取权限；0644 便于容器读取。
 
+**可选 core dump（默认关闭）**：崩溃时若存在 `/mnt/ssd0/hermes_arm64/logs/procd-core-enable`，写完寄存器后会 `setrlimit(RLIMIT_CORE, ∞)`、把信号复位为 `SIG_DFL` 并重新 `raise()`，让内核按 `core_pattern` 落 core。代价与前提：
+- 需要宿主把 `kernel.core_pattern` 指到 SSD 上的普通文件路径；指向管道或不可写路径就只剩重启。
+- PID 1 退出后由内核接管重启，不再走 `sync()/sleep(2)`；core 可能几十 MB。
+- 这个标记文件不存在时行为与之前完全一致，只是寄存器 + maps。
+
 **不保证每次必定持久化。** O_NONBLOCK 不会让普通磁盘 I/O 变成有截止时间的操作；磁盘卡死、文件系统故障、断电或严重内存损坏仍可阻塞或丢记录。备用 `/dev/kmsg` 在本机重启后也不天然保存，依赖已有持久日志链路，不能视为 pstore。此补丁没有增加常驻轮询，也没有承诺抓到日志之外的内存责任进程。
 
 ## 手动单包 Actions
@@ -49,6 +63,8 @@ chmod 0644 /mnt/ssd0/hermes_arm64/logs/procd-crash.log
 2. 仓库默认分支是 `main`。还需将“仅添加 workflow 入口”的配套 PR 合入 main，新入口才能在 Actions UI 正常被发现。
 3. Actions 选择该入口，Run workflow，参数 procd。
 4. workflow 无论 UI 选择哪个分支，都显式 checkout `xgp-24.10-wireguard`，不是从 main 构建固件。
+
+**当前状态：这条路跑不通，不要再当成可用入口。** 2026-11-30 的真实运行（run 46420649577，38 分钟后失败）在 `package/system/procd/compile` 阶段编到了设备默认包 `kmod-gpio-button-hotplug`，报 `No rule to make target '.../linux-6.6.119/.config'`：rockchip 的 `DEFAULT_PACKAGES` 无条件带这个 kmod（`target/linux/rockchip/Makefile:18`），`make defconfig` 会把它重新选上；而内核 `.config` 只在 kernel configure 阶段生成，`tools/install`+`toolchain/install` 不会生成。要么补内核准备阶段（工时接近整机），要么改用整镜像产物；现阶段请用下面的完整固件流程。
 
 构建只执行 `tools/install`、`toolchain/install`、`package/system/procd/compile` 及其 make 依赖，不生成固件镜像。核心依赖来自同一固定源码树，不更新或安装外部 feeds；原固件所有 feeds 无法据包版本完全还原，因此不宣称复现整张旧镜像。首次构建仍需工具链，可能很慢，没有预热缓存或几分钟完成的保证。
 
@@ -69,6 +85,11 @@ chmod 0644 /mnt/ssd0/hermes_arm64/logs/procd-crash.log
 ## 安装、验收和回滚边界
 
 本 PR 不在宿主安装软件，也不触发真实崩溃。用户选择安装经过检查的 IPK，或刷入新固件，均需自行安排维护窗口及可用 KVM/恢复路径。IPK 安装之前还应复核当时机器的版本、架构、依赖以及包内文件清单，保留原固件/原包与恢复手段；不要因为来源固定就跳过检查，不要用强制忽略依赖安装。
+
+具体要过的三道坎：
+- **依赖 ABI**：比对 IPK 的 `Depends`（libubox20240329 / libubus20250102 / libjson-c5 / libudebug）与机上已装版本。不一致就说明不是同源构建，不要装。
+- **签名**：`xgp.config` 开了 `CONFIG_SIGNED_PACKAGES`/`CONFIG_SIGNATURE_CHECK`，本地未签名 IPK 可能被 opkg 拒；先跑一次 `opkg install --noaction <ipk>` 看报错，不要盲装。
+- **安装后先不重启**：确认 `/overlay/upper/sbin/procd` 已存在、`readelf -d`/`ldd` 无缺失，再把新 procd 以非 PID 1 身份跑几秒（`procd_signal()` 在 `getpid()!=1` 时直接返回），确认不崩、不缺库，然后才整机重启。
 
 安装新版文件不会替换已经运行的 PID 1；需要一次**整机重启**才生效，不能用普通服务 restart，也不要向 PID 1 发送测试信号。开机后核对安装包版本及 `/proc/1/exe` 对应的实际程序、日志目标和挂载状态。离线测试不等于真实崩溃落盘验收。
 

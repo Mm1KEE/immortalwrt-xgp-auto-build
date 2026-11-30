@@ -1,6 +1,6 @@
 --- a/signal.c
 +++ b/signal.c
-@@ -18,11 +18,10 @@
+@@ -18,6 +18,7 @@
  #include <unistd.h>
  
  #include "procd.h"
@@ -8,26 +8,23 @@
  
  static void do_reboot(void)
  {
--	LOG("reboot\n");
--	fflush(stderr);
- 	sync();
- 	sleep(2);
- 	reboot(RB_AUTOBOOT);
-@@ -63,7 +62,12 @@
+@@ -63,7 +64,15 @@
  
  static void signal_crash(int signal, siginfo_t *siginfo, void *data)
  {
--	ERROR("Rebooting as procd has crashed\n");
 +	if (crash_busy) {
 +		reboot(RB_AUTOBOOT);
 +		while (1) ;
 +	}
 +	crash_busy = 1;
+ 	ERROR("Rebooting as procd has crashed\n");
 +	crash_report(signal, siginfo, data);
++	if (crash_core_optin())
++		crash_reraise_default(signal);
  	do_reboot();
  }
  
-@@ -92,6 +96,11 @@
+@@ -92,6 +101,11 @@
  	sigaction(SIGUSR1, &sa_shutdown, NULL);
  	sigaction(SIGUSR2, &sa_shutdown, NULL);
  	sigaction(SIGPWR, &sa_shutdown, NULL);
@@ -41,7 +38,7 @@
  	sigaction(SIGHUP, &sa_dummy, NULL);
 --- /dev/null
 +++ b/crash-forensics.h
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,170 @@
 +/* SPDX-License-Identifier: LGPL-2.1-only
 + * Best-effort Linux crash evidence. No allocation/stdio/stack unwinding here.
 + * The existing sync/sleep/reboot tail in signal.c remains authoritative.
@@ -51,6 +48,8 @@
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <stdint.h>
++#include <signal.h>
++#include <sys/resource.h>
 +#include <sys/stat.h>
 +#include <ucontext.h>
 +
@@ -172,5 +171,41 @@
 +		crash_write(out, end, sizeof(end) - 1);
 +	}
 +	if (ssd >= 0) close(ssd);
++}
++/* Opt-in full core dump. Only a pre-existing marker file on the same mounted
++ * SSD enables it; the register dump above is always written first. A core
++ * replaces the planned reboot: PID 1 exits and the kernel handles the restart,
++ * so core_pattern must be a plain file path on a writable filesystem. */
++static int crash_core_optin(void)
++{
++	int mount = -1, dir = -1, logs = -1, fd = -1;
++	struct stat m, f;
++	int ok = 0;
++	mount = open("/mnt/ssd0", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (mount < 0) return 0;
++	dir = openat(mount, "hermes_arm64", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (dir < 0) goto out;
++	logs = openat(dir, "logs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++	if (logs < 0) goto out;
++	fd = openat(logs, "procd-core-enable", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++	if (fd >= 0 && !fstat(fd, &f) && S_ISREG(f.st_mode) && !fstat(mount, &m) && f.st_dev == m.st_dev)
++		ok = 1;
++ out:
++	if (fd >= 0) close(fd);
++	if (logs >= 0) close(logs);
++	if (dir >= 0) close(dir);
++	close(mount);
++	return ok;
++}
++static void crash_reraise_default(int signo)
++{
++	struct rlimit rl = { RLIM_INFINITY, RLIM_INFINITY };
++	sigset_t set;
++	setrlimit(RLIMIT_CORE, &rl);
++	signal(signo, SIG_DFL);
++	sigemptyset(&set);
++	sigaddset(&set, signo);
++	sigprocmask(SIG_UNBLOCK, &set, NULL);
++	raise(signo);
 +}
 +#endif
