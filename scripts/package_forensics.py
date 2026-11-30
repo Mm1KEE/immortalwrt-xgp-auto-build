@@ -210,7 +210,8 @@ def build(package):
     if actual_config.get('CONFIG_DEBUG') != 'y' or actual_config.get('CONFIG_USE_STRIP') != 'y':
         raise ValueError('diagnostic config lost DEBUG or GNU strip selection after defconfig')
     shutil.copy2(tree / '.config', out / 'config.buildinfo')
-    shutil.copy2(ROOT / 'patches/procd/900-crash-forensics.patch', out / '900-crash-forensics.patch')
+    for patch in sorted((ROOT / 'patches/procd').glob('*.patch')):
+        shutil.copy2(patch, out / patch.name)
     jobs = '2'  # bounded runner memory; initial toolchain build is intentionally not an SDK claim
     for target in ['tools/install', 'toolchain/install', 'package/system/procd/compile']:
         subprocess.run(['make', f'-j{jobs}', 'V=s', target], cwd=tree, check=True)
@@ -237,7 +238,8 @@ def collect_image(tree, out):
                 'status': 'collected from image build; target runtime not tested'}
     (out / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     shutil.copy2(tree / '.config', out / 'config.buildinfo')
-    shutil.copy2(ROOT / 'patches/procd/900-crash-forensics.patch', out / '900-crash-forensics.patch')
+    for patch in sorted((ROOT / 'patches/procd').glob('*.patch')):
+        shutil.copy2(patch, out / patch.name)
     files = sorted(p for p in out.iterdir() if p.is_file())
     (out / 'sha256sums').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in files))
 
