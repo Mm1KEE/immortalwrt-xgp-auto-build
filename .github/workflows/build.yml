@@ -58,6 +58,11 @@ jobs:
       - name: Build
         run: |
           ./build.sh
+      - name: Archive matching base-image procd symbols
+        run: |
+          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/base
+          mkdir -p release_assets
+          tar -czf release_assets/procd-forensics-base.tar.gz -C image-symbols/base .
       - name: Prepare release assets
         run: |
           mkdir -p release_assets
@@ -72,6 +77,10 @@ jobs:
       - name: Build with istore
         run: |
           ./build-istore.sh
+      - name: Archive matching iStore-image procd symbols
+        run: |
+          python3 scripts/package_forensics.py collect-image immortalwrt image-symbols/istore
+          tar -czf release_assets/procd-forensics-istore.tar.gz -C image-symbols/istore .
       - name: Prepare istore release assets
         run: |
           mkdir -p release_assets

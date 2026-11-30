@@ -1,2 +1,8 @@
 immortalwrt
 files/lib/wifi/mac80211.uc
+__pycache__/
+*.py[cod]
+/package-work/
+/package-artifacts/
+/image-symbols/
+/release_assets/

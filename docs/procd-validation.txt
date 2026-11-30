@@ -1,0 +1,30 @@
+Offline validation at 2026-11-30T20:32:15.308243+08:00
+Full OpenWrt musl build, Actions, installation, reboot and real crash persistence NOT tested.
+actionlint v1.7.7; archive verified against upstream checksums.
+Independent read-only review: one blocker (missing Ubuntu cross libc headers); fixed by explicit libc6-dev-arm64-cross and regression assertion. No other concrete blockers reported.
+$ python3 -m unittest discover -s tests -v
+exit=0
+C harness: register/formatter/IO/fallback/maps/altstack/reboot/recursion checks PASS
+test_patched_signal_and_io (test_forensics.ForensicsTest.test_patched_signal_and_io) ... ok
+test_allowlist_and_baseline_rejection (test_package_build.PackageBuildTest.test_allowlist_and_baseline_rejection) ... ok
+test_collect_real_elf_fixture_and_fail_closed (test_package_build.PackageBuildTest.test_collect_real_elf_fixture_and_fail_closed) ... ok
+test_full_image_exports_matching_symbols (test_package_build.PackageBuildTest.test_full_image_exports_matching_symbols) ... ok
+test_source_and_config_guards (test_package_build.PackageBuildTest.test_source_and_config_guards) ... ok
+test_workflow_manual_only_and_no_release (test_package_build.PackageBuildTest.test_workflow_manual_only_and_no_release) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.802s
+
+OK
+
+$ bash -n prepare.sh build.sh build-istore.sh
+exit=0
+
+$ /opt/data/cache/scratch/actionlint-check/actionlint -shellcheck= -pyflakes= .github/workflows/build-package.yml .github/workflows/build.yml
+exit=0
+
+$ git diff --check
+exit=0
+
+$ git diff --cached --check
+exit=0

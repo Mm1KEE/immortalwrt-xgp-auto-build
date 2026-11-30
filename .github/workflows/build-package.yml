@@ -1,0 +1,67 @@
+name: Build diagnostic package (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Allowlisted package (only procd; no firmware image)'
+        type: choice
+        required: true
+        default: procd
+        options:
+          - procd
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TZ: Asia/Shanghai
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The entrypoint also lives on main for Actions UI discovery. Build
+          # only the reviewed firmware branch, not whichever UI ref was selected.
+          ref: xgp-24.10-wireguard
+          persist-credentials: false
+      - name: Install source-build prerequisites (no system upgrade)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            binutils bison flex gawk gettext git libncurses-dev libssl-dev libelf-dev \
+            zlib1g-dev python3 python3-setuptools python3-pyelftools python3-dev \
+            rsync unzip file wget curl ca-certificates patch perl time \
+            autoconf automake autopoint libtool pkgconf cmake ninja-build \
+            bzip2 xz-utils zstd help2man texinfo libgmp-dev libmpfr-dev libmpc-dev
+      - name: Offline regression tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Build only the allowlisted package and dependency closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package-artifacts
+          python3 scripts/package_forensics.py build --package "$PACKAGE" 2>&1 | tee package-artifacts/build.log
+      - name: Finalize evidence checksums (including failure logs)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package-artifacts
+          python3 - <<'PY'
+          import hashlib, pathlib
+          out = pathlib.Path('package-artifacts')
+          files = sorted(p for p in out.iterdir() if p.is_file() and p.name != 'sha256sums')
+          (out / 'sha256sums').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in files))
+          PY
+      - name: Upload package, matching symbols and evidence (never Release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: procd-forensics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: package-artifacts/
+          if-no-files-found: error
+          retention-days: 30
