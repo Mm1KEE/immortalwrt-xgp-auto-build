@@ -179,6 +179,10 @@ def collect(tree, out):
 BUILD_PACKAGES = frozenset("""libc libgcc libubox libubus libudebug
     libblobmsg-json libjson-c libjson-script jshn ubus ubusd ubox libuci
     procd procd-ujail procd-seccomp""".split())
+# The rockchip target profile forces its boot firmware images on in every
+# configuration; they cannot be negated from .config. They are never in
+# BUILD_TARGETS, so tolerating them here cannot pull extra compilation in.
+ALLOWED_EXTRAS = frozenset({'trusted-firmware-a-rk3568', 'u-boot-xiguapi-v3-rk3568'})
 BUILD_TARGETS = (
     'package/libs/toolchain/compile',
     'package/utils/lua/compile',
@@ -205,7 +209,7 @@ def package_build_config(text, package_symbols=None):
         if missing:
             raise ValueError(f'package metadata missing required symbols: {sorted(missing)}')
         lines += [f'# CONFIG_PACKAGE_{name} is not set'
-                  for name in sorted(set(package_symbols) - BUILD_PACKAGES)]
+                  for name in sorted(set(package_symbols) - BUILD_PACKAGES - ALLOWED_EXTRAS)]
     lines += [f'CONFIG_PACKAGE_{name}=y' for name in sorted(BUILD_PACKAGES)]
     return '\n'.join(lines) + '\n'
 
@@ -215,7 +219,7 @@ def check_package_build_config(path):
     selected = {key.removeprefix('CONFIG_PACKAGE_'): value
                 for key, value in actual.items()
                 if key.startswith('CONFIG_PACKAGE_') and value in ('y', 'm')}
-    unexpected = set(selected) - BUILD_PACKAGES
+    unexpected = set(selected) - BUILD_PACKAGES - ALLOWED_EXTRAS
     missing = {name for name in BUILD_PACKAGES if selected.get(name) != 'y'}
     if unexpected or missing:
         raise ValueError('unsafe single-package config: '

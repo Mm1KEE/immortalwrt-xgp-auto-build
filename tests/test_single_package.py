@@ -96,6 +96,23 @@ class SinglePackageTest(unittest.TestCase):
                     self.mod.compile_package_build(tree)
                 run.assert_not_called()
 
+    def test_target_forced_firmware_extras_are_tolerated(self):
+        # rockchip forces both boot-firmware packages on; they are not built here.
+        extras = sorted(self.mod.ALLOWED_EXTRAS)
+        cfg = self.mod.package_build_config((ROOT / 'xgp.config').read_text(),
+                                            self.mod.BUILD_PACKAGES | set(extras))
+        for name in extras:
+            self.assertNotIn(f'# CONFIG_PACKAGE_{name} is not set', cfg)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / '.config'
+            path.write_text(cfg + ''.join(f'CONFIG_PACKAGE_{n}=y\n' for n in extras))
+            self.mod.check_package_build_config(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / '.config'
+            path.write_text(cfg + f'CONFIG_PACKAGE_{extras[0]}=y\nCONFIG_PACKAGE_busybox=y\n')
+            with self.assertRaisesRegex(ValueError, 'outside allowlist'):
+                self.mod.check_package_build_config(path)
+
     def test_pinned_subdir_no_deps_blocks_source_union(self):
         fixture = ROOT / 'tests/fixtures/single-package/subdir.mk'
         with tempfile.TemporaryDirectory() as tmp:
