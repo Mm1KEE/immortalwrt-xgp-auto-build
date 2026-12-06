@@ -178,7 +178,7 @@ def collect(tree, out):
 # source build dependency of libubox, not an additional installed package.
 BUILD_PACKAGES = frozenset("""libc libgcc libubox libubus libudebug
     libblobmsg-json libjson-c libjson-script jshn ubus ubusd ubox libuci
-    procd procd-ujail procd-seccomp""".split())
+    libmd libucode procd procd-ujail procd-seccomp""".split())
 # The rockchip target profile forces its boot firmware images on in every
 # configuration; they cannot be negated from .config. They are never in
 # BUILD_TARGETS, so tolerating them here cannot pull extra compilation in.
@@ -189,6 +189,9 @@ BUILD_TARGETS = (
     'package/libs/libjson-c/compile',
     'package/libs/libubox/compile',
     'package/system/ubus/compile',
+    # udebug's CMake looks for ucode.h; libucode supplies it and needs libmd.
+    'package/libs/libmd/compile',
+    'package/utils/ucode/compile',
     'package/libs/udebug/compile',
     'package/system/uci/compile',
     'package/system/ubox/compile',
