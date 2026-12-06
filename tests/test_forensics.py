@@ -49,7 +49,8 @@ class ForensicsTest(unittest.TestCase):
             (tree / 'service').mkdir()
             for name in ('service.c', 'instance.c'):
                 shutil.copyfile(fixtures / name, tree / 'service' / name)
-            for name in ('901-service-trigger-free.patch', '902-instance-param-type-guards.patch'):
+            for name in ('901-service-trigger-free.patch', '902-instance-param-type-guards.patch',
+                         '903-service-data-uaf.patch'):
                 patch = ROOT / 'patches/procd' / name
                 self.assertTrue(patch.is_file(), name)
                 subprocess.run(['git', 'apply', '--check', str(patch)], cwd=tree, check=True)
@@ -59,6 +60,12 @@ class ForensicsTest(unittest.TestCase):
             body = body[:body.index('\n}')]
             self.assertIn('trigger_del(s);', body)
             self.assertIn('s->trigger = NULL;', body)
+            # 903: the data trigger must run before s->data is freed, otherwise
+            # blobmsg_name() reads the name out of released memory (observed crash).
+            data = service[service.index('service_update_data(struct service *s'):]
+            data = data[:data.index('\n}')]
+            self.assertLess(data.index('service_data_trigger(&s->data_blob);'),
+                            data.index('free(s->data);'))
             instance = (tree / 'service/instance.c').read_text()
             guard = ('if (blobmsg_type(cur2) != BLOBMSG_TYPE_STRING)\n'
                      '\t\t\t\tcontinue;\n'

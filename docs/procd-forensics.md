@@ -10,6 +10,7 @@
 - 同包附带三个小回移（对 `42d3937` 原文 `git apply` 已验）：
   - `901-service-trigger-free`：`89452657`，服务删除时立即清 trigger，避免 ifdown 期间触发器打回已删除的服务。
   - `902-instance-param-type-guards`：`2630deeb` + `a68677a6`，respawn/watchdog 数组里非字符串条目直接跳过；原代码在 `i >= 3` 时会对非字符串条目越界写 `vals[i]`。
+  - `903-service-data-uaf`：`ace5f272e1`，service data 更新时先把 trigger 发完再释放旧 `s->data`。原顺序是先 `free(s->data)` 再 `service_data_trigger(&s->data_blob)`，而 blob 列表里的节点仍指向刚释放的缓冲区，`blobmsg_name()` 读出来就是悬空字符串——2026-12-06 的崩溃（`strlen` 收到未映射指针）正落在 `service_data_trigger` 这条路径上。
   - 未回移 `faa5fc05`（stdio fd 泄漏）、`1bf77097`（valid 标记）、PR #68（cgroup 排空期二次 delete）：它们依赖 pinned 之后才有的代码，原文 apply 不通过。
 - 回移只做了 apply 与语法级验证，没有在真机或完整工具链下编译过。
 
