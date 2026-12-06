@@ -21,7 +21,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_real_release_hash(self):
         self.assertTrue(SCRIPT.is_file(), 'installer missing')
-        p = pathlib.Path('/opt/data/workspace/tinker/02-data/procd-run-46598189727/procd-forensics-base.ipk')
+        p = pathlib.Path('/opt/data/workspace/tinker/02-data/procd-pkg-47660262004/procd_2024.12.22~42d39376-r1.forensics1_aarch64_generic.ipk')
         if not p.exists(): self.skipTest('release fixture unavailable')
         definitions = SCRIPT.read_text().split('# dispatch')[0]
         r = subprocess.run(['sh', '-c', definitions + '\ncheck_hash "$1" "$IPK_SHA"\n', 'test', str(p)], capture_output=True, text=True)

@@ -7,11 +7,12 @@ LC_ALL=C
 export LC_ALL
 umask 077
 VERSION='2024.12.22~42d39376-r1.forensics1'
-IPK_SHA='e30cd6ff27ecc8872f56dd6439013e281ce9736128bc9f814d9e3ebad718e585'
-EXE_SHA='21339d705b7ac1792695ef6aa1a94b03d8a91b01fc1907b35dab6e69084cedf1'
-URL='https://github.com/Mm1KEE/immortalwrt-xgp-auto-build/releases/download/v0.261201.182427/procd-forensics-base.ipk'
+IPK_SHA='2da0805a2c5d494a5e26ca6a28c3ba25bb714b79253b280daf17b72b13542111'
+EXE_SHA='a66a7058639f2fb3c0b935836f6a1e47fb896c0ed82e9f6adf6786a015f4cce2'
+# Single-package build of 2026-12-06 (run 47660262004), copied onto the SSD share.
+IPK_FILE='/mnt/ssd0/hermes_arm64/workspace/tinker/02-data/procd-pkg-47660262004/procd_2024.12.22~42d39376-r1.forensics1_aarch64_generic.ipk'
 LOGDIR='/mnt/ssd0/hermes_arm64/logs'
-WORK='/mnt/ssd0/hermes_arm64/procd-install-261201182427'
+WORK='/mnt/ssd0/hermes_arm64/procd-install-261206'
 IPK="$WORK/procd-forensics-base.ipk"
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 check_hash() {
@@ -77,14 +78,11 @@ prepare_work() {
     [ "$(df -Pk "$WORK" | awk 'END {print $4}')" -ge 32768 ] || fail 'Need at least 32 MiB SSD space.'
 }
 fetch() {
-    if [ ! -f "$IPK" ] || [ -L "$IPK" ]; then
-        [ ! -e "$IPK" ] && [ ! -L "$IPK" ] || fail 'Invalid existing IPK.'
-        tmp=$(mktemp "$WORK/download.XXXXXX") || fail 'mktemp failed'
-        if command -v curl >/dev/null 2>&1; then
-            curl --fail --location --connect-timeout 20 --max-time 180 -o "$tmp" "$URL" || { rm -f "$tmp"; fail 'Download failed'; }
-        else
-            rm -f "$tmp"; fail 'curl required (or place the exact IPK at the printed WORK path).'
-        fi
+    [ ! -L "$IPK" ] || fail 'Work IPK is a symlink.'
+    if [ ! -f "$IPK" ]; then
+        [ -f "$IPK_FILE" ] || fail "IPK missing: expected $IPK_FILE"
+        tmp=$(mktemp "$WORK/copy.XXXXXX") || fail 'mktemp failed'
+        cp "$IPK_FILE" "$tmp" || { rm -f "$tmp"; fail 'Copy failed'; }
         check_hash "$tmp" "$IPK_SHA"
         mv "$tmp" "$IPK"
     fi
@@ -102,9 +100,9 @@ install() {
     mkdir /var/lock/procd-forensics-install.lock 2>/dev/null || fail 'Another installer/leftover lock exists: /var/lock/procd-forensics-install.lock'
     trap 'rmdir /var/lock/procd-forensics-install.lock' EXIT
     trap 'exit 1' HUP INT TERM
-    if [ "$(installed_version procd)" = "$VERSION" ]; then
-        check_hash /sbin/procd "$EXE_SHA"
-        printf 'Already installed; run verify after a manual reboot.\n'; return
+    current=$(sha256sum /sbin/procd | cut -d' ' -f1)
+    if [ "$(installed_version procd)" = "$VERSION" ] && [ "$current" = "$EXE_SHA" ]; then
+        printf 'This build is already installed; run verify after a manual reboot.\n'; return
     fi
     backup="$WORK/backup-$(date +%Y%m%d-%H%M%S)"
     mkdir "$backup"
@@ -132,7 +130,13 @@ install() {
     [ ! -L "$logfile" ] || fail 'Log file is a symlink.'
     [ ! -e "$logfile" ] || [ -f "$logfile" ] || fail 'Log path is not a regular file.'
     touch "$logfile"; chown 0:0 "$logfile"; chmod 644 "$logfile"
-    opkg install "$IPK" > "$backup/install.log" 2>&1 || { cat "$backup/install.log"; fail 'Install failed; do not reboot. Inspect package/backup state.'; }
+    # Same package version but different bytes: force a reinstall so the new
+    # binary replaces the earlier diagnostic build.
+    if [ "$(installed_version procd)" = "$VERSION" ]; then
+        opkg install --force-reinstall "$IPK" > "$backup/install.log" 2>&1 || { cat "$backup/install.log"; fail 'Install failed; do not reboot. Inspect package/backup state.'; }
+    else
+        opkg install "$IPK" > "$backup/install.log" 2>&1 || { cat "$backup/install.log"; fail 'Install failed; do not reboot. Inspect package/backup state.'; }
+    fi
     cat "$backup/install.log"
     check_hash /sbin/procd "$EXE_SHA"
     [ "$(installed_version procd)" = "$VERSION" ] || fail 'Installed version readback failed; DO NOT REBOOT.'
