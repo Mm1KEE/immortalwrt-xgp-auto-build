@@ -293,8 +293,9 @@ BUILD_TARGETS = (
 UHTTPD_TARGETS = tuple(t for t in BUILD_TARGETS if t != 'package/system/procd/compile') + (
     'package/network/services/uhttpd/compile',
 )
-UHTTPD_PACKAGES = frozenset((set(BUILD_PACKAGES) - {'procd', 'procd-ujail', 'procd-seccomp'})
-                            | {'uhttpd', 'uhttpd-mod-ubus'})
+# Procd symbols stay selected because the pinned ABI config check requires
+# them, but the uhttpd plan neither compiles nor packages procd.
+UHTTPD_PACKAGES = frozenset(set(BUILD_PACKAGES) | {'uhttpd', 'uhttpd-mod-ubus'})
 
 
 def build_plan(package):

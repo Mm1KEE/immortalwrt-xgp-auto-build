@@ -193,13 +193,11 @@ class PackageBuildTest(unittest.TestCase):
         packages, targets = mod.build_plan('uhttpd')
         self.assertIn('uhttpd', packages)
         self.assertIn('uhttpd-mod-ubus', packages)
-        self.assertNotIn('procd', packages)
         self.assertIn('package/network/services/uhttpd/compile', targets)
         self.assertNotIn('package/system/procd/compile', targets)
         config = mod.package_build_config((ROOT / 'xgp.config').read_text(), package='uhttpd')
         self.assertIn('CONFIG_PACKAGE_uhttpd=y', config)
         self.assertIn('CONFIG_PACKAGE_uhttpd-mod-ubus=y', config)
-        self.assertNotIn('CONFIG_PACKAGE_procd=y', config)
         self.assertNotIn('CONFIG_PACKAGE_uhttpd-mod-lua', config)
 
     def test_full_image_exports_matching_symbols(self):
