@@ -156,17 +156,17 @@ class PackageBuildTest(unittest.TestCase):
             readelf = tree / 'staging_dir/toolchain-fixture/bin/aarch64-openwrt-linux-musl-readelf'
             readelf.parent.mkdir(parents=True)
             readelf.symlink_to(shutil.which('aarch64-linux-gnu-readelf'))
-            def make_binary(tag, value, rel):
+            def make_binary(tag, value, filename):
                 source = tree / f'fixture-{tag}.c'
                 source.write_text(f'int main(void) {{ return {value}; }}\n')
-                debug = tree / f'build_dir/target-fixture/uhttpd-2026.11.05~93b05e0b/ipkg-install/{rel}'
+                debug = tree / f'build_dir/target-fixture/uhttpd-2026.11.05~93b05e0b/{filename}'
                 debug.parent.mkdir(parents=True, exist_ok=True)
                 subprocess.run(['aarch64-linux-gnu-gcc', '-g3', '-fPIE', '-pie', str(source), '-o', str(debug)], check=True)
                 stripped = tree / f'stripped-{tag}'
                 subprocess.run(['aarch64-linux-gnu-strip', '--strip-all', '-o', str(stripped), str(debug)], check=True)
                 return stripped.read_bytes()
-            uhttpd_bin = make_binary('uhttpd', 17, 'usr/sbin/uhttpd')
-            ubus_bin = make_binary('ubus', 18, 'usr/lib/uhttpd_ubus.so')
+            uhttpd_bin = make_binary('uhttpd', 17, 'uhttpd')
+            ubus_bin = make_binary('ubus', 18, 'uhttpd_ubus.so')
             def control(pkg, deps):
                 return (f'Package: {pkg}\nArchitecture: aarch64_generic\nVersion: {mod.UHTTPD_VERSION}\nDepends: {deps}\n').encode()
             def write_ipk(path, ctl, member, binary):

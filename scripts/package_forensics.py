@@ -240,14 +240,15 @@ def collect_uhttpd(tree, out):
         ['uhttpd', 'libubus', 'libblobmsg-json'])
     readelf = one(tree.glob('staging_dir/toolchain-*/bin/aarch64-openwrt-linux-musl-readelf'), 'target readelf')
     pairs = [
-        ('uhttpd', members, 'usr/sbin/uhttpd', 'usr/sbin/uhttpd'),
-        ('uhttpd_ubus.so', mod_members, 'usr/lib/uhttpd_ubus.so', 'usr/lib/uhttpd_ubus.so'),
+        ('uhttpd', members, 'usr/sbin/uhttpd', 'uhttpd'),
+        ('uhttpd_ubus.so', mod_members, 'usr/lib/uhttpd_ubus.so', 'uhttpd_ubus.so'),
     ]
     code_match = {}
     for label, files, member, debug_rel in pairs:
         data_tar = one((v for k, v in files.items() if k.startswith('data.tar')), 'data archive')
         binary = tar_member(data_tar, member)
-        debug = one(tree.glob(f'build_dir/target-*/uhttpd-*/**/ipkg-install/{debug_rel}'), f'unstripped {label}')
+        # CMake package: the unstripped build artifact sits at the source root.
+        debug = one(tree.glob(f'build_dir/target-*/uhttpd-*/{debug_rel}'), f'unstripped {label}')
         debug_bytes = debug.read_bytes()
         if executable_segments(binary) != executable_segments(debug_bytes):
             raise ValueError(f'IPK and unstripped {label} executable code/address layout DO NOT MATCH')
