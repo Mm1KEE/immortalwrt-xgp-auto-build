@@ -289,13 +289,19 @@ BUILD_TARGETS = (
     'package/system/ubox/compile',
     'package/system/procd/compile',
 )
-# uhttpd only needs the shared prefix (libubox/ubus/json-c/...); no procd.
+# uhttpd only needs the shared prefix (libubox/ubus/json-c/...) plus ustream-ssl
+# headers (PKG_BUILD_DEPENDS=ustream-ssl), which need OpenSSL staged first.
 UHTTPD_TARGETS = tuple(t for t in BUILD_TARGETS if t != 'package/system/procd/compile') + (
+    'package/libs/openssl/compile',
+    'package/libs/ustream-ssl/compile',
     'package/network/services/uhttpd/compile',
 )
 # Procd symbols stay selected because the pinned ABI config check requires
 # them, but the uhttpd plan neither compiles nor packages procd.
-UHTTPD_PACKAGES = frozenset(set(BUILD_PACKAGES) | {'uhttpd', 'uhttpd-mod-ubus'})
+UHTTPD_PACKAGES = frozenset(set(BUILD_PACKAGES) | {
+    'libopenssl', 'libopenssl-conf', 'libopenssl-legacy', 'libustream-openssl',
+    'uhttpd', 'uhttpd-mod-ubus',
+})
 
 
 def build_plan(package):

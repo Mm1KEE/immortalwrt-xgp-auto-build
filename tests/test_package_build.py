@@ -193,7 +193,11 @@ class PackageBuildTest(unittest.TestCase):
         packages, targets = mod.build_plan('uhttpd')
         self.assertIn('uhttpd', packages)
         self.assertIn('uhttpd-mod-ubus', packages)
+        self.assertIn('libustream-openssl', packages)
         self.assertIn('package/network/services/uhttpd/compile', targets)
+        self.assertIn('package/libs/ustream-ssl/compile', targets)
+        self.assertEqual(targets.index('package/libs/openssl/compile'),
+                         targets.index('package/libs/ustream-ssl/compile') - 1)
         self.assertNotIn('package/system/procd/compile', targets)
         config = mod.package_build_config((ROOT / 'xgp.config').read_text(), package='uhttpd')
         self.assertIn('CONFIG_PACKAGE_uhttpd=y', config)
