@@ -25,6 +25,7 @@ class PackageBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'allowlist'):
             mod.validate_package('procd; reboot')
         self.assertEqual(mod.validate_package('procd'), 'procd')
+        self.assertEqual(mod.validate_package('uhttpd'), 'uhttpd')
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             with self.assertRaisesRegex(ValueError, 'baseline'):
@@ -118,6 +119,88 @@ class PackageBuildTest(unittest.TestCase):
             write_ipk(debug.read_bytes())
             with self.assertRaisesRegex(ValueError, 'missing DWARF'):
                 mod.collect(tree, out)
+
+    def test_uhttpd_bump_and_collect(self):
+        mod = self.module()
+        def archive(entries):
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode='w:gz') as tar:
+                for name, data in entries.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            return output.getvalue()
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = pathlib.Path(tmp)
+            # Baseline sources + uhttpd Makefile fixture, then a real git commit.
+            for rel, values in mod.BASELINE.items():
+                path = tree / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(''.join(f'{k}:={v}\n' for k, v in values.items()))
+            jsonmk = tree / 'package/libs/libjson-c/Makefile'
+            jsonmk.write_text(jsonmk.read_text() + 'ABI_VERSION:=5\n')
+            umk = tree / 'package/network/services/uhttpd/Makefile'
+            umk.parent.mkdir(parents=True)
+            umk.write_text(''.join(f'{k}:={v}\n' for k, v in mod.UHTTPD_BASELINE.items()))
+            subprocess.run(['git', 'init', '-q', str(tree)], check=True)
+            subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                            '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'unit fixture'], cwd=tree, check=True)
+            setattr(mod, 'UPSTREAM', mod.run(['git', 'rev-parse', 'HEAD'], tree))
+            mod.bump_uhttpd(tree)
+            self.assertEqual(mod.assignments(umk), mod.UHTTPD_FIXED)
+            with self.assertRaisesRegex(ValueError, 'baseline mismatch: uhttpd'):
+                mod.bump_uhttpd(tree)
+            # Collect the two uhttpd IPKs with real ELF pairs.
+            out = tree / 'out'
+            out.mkdir()
+            readelf = tree / 'staging_dir/toolchain-fixture/bin/aarch64-openwrt-linux-musl-readelf'
+            readelf.parent.mkdir(parents=True)
+            readelf.symlink_to(shutil.which('aarch64-linux-gnu-readelf'))
+            def make_binary(tag, value, rel):
+                source = tree / f'fixture-{tag}.c'
+                source.write_text(f'int main(void) {{ return {value}; }}\n')
+                debug = tree / f'build_dir/target-fixture/uhttpd-2026.11.05~93b05e0b/ipkg-install/{rel}'
+                debug.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(['aarch64-linux-gnu-gcc', '-g3', '-fPIE', '-pie', str(source), '-o', str(debug)], check=True)
+                stripped = tree / f'stripped-{tag}'
+                subprocess.run(['aarch64-linux-gnu-strip', '--strip-all', '-o', str(stripped), str(debug)], check=True)
+                return stripped.read_bytes()
+            uhttpd_bin = make_binary('uhttpd', 17, 'usr/sbin/uhttpd')
+            ubus_bin = make_binary('ubus', 18, 'usr/lib/uhttpd_ubus.so')
+            def control(pkg, deps):
+                return (f'Package: {pkg}\nArchitecture: aarch64_generic\nVersion: {mod.UHTTPD_VERSION}\nDepends: {deps}\n').encode()
+            def write_ipk(path, ctl, member, binary):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(archive({'control.tar.gz': archive({'./control': ctl}),
+                                          'data.tar.gz': archive({f'./{member}': binary})}))
+            write_ipk(tree / 'bin/packages/fixture/uhttpd_2026.11.05~93b05e0b-r2_aarch64_generic.ipk',
+                      control('uhttpd', 'libc, libubox20240329, libblobmsg-json20240329, libjson-script20240329, libjson-c5'),
+                      'usr/sbin/uhttpd', uhttpd_bin)
+            mod_ipk = tree / 'bin/packages/fixture/uhttpd-mod-ubus_2026.11.05~93b05e0b-r2_aarch64_generic.ipk'
+            write_ipk(mod_ipk, control('uhttpd-mod-ubus', 'uhttpd, libubus20250102, libblobmsg-json20240329'),
+                      'usr/lib/uhttpd_ubus.so', ubus_bin)
+            fields = mod.collect_uhttpd(tree, out)
+            self.assertEqual(fields['uhttpd']['Package'], 'uhttpd')
+            self.assertTrue((out / 'uhttpd_ubus.so.unstripped').is_file())
+            self.assertTrue((out / 'uhttpd-control.txt').is_file())
+            # Missing mod-ubus IPK fails closed.
+            mod_ipk.unlink()
+            with self.assertRaisesRegex(ValueError, 'uhttpd-mod-ubus IPK'):
+                mod.collect_uhttpd(tree, out)
+
+    def test_uhttpd_build_plan(self):
+        mod = self.module()
+        packages, targets = mod.build_plan('uhttpd')
+        self.assertIn('uhttpd', packages)
+        self.assertIn('uhttpd-mod-ubus', packages)
+        self.assertNotIn('procd', packages)
+        self.assertIn('package/network/services/uhttpd/compile', targets)
+        self.assertNotIn('package/system/procd/compile', targets)
+        config = mod.package_build_config((ROOT / 'xgp.config').read_text(), package='uhttpd')
+        self.assertIn('CONFIG_PACKAGE_uhttpd=y', config)
+        self.assertIn('CONFIG_PACKAGE_uhttpd-mod-ubus=y', config)
+        self.assertNotIn('CONFIG_PACKAGE_procd=y', config)
+        self.assertNotIn('CONFIG_PACKAGE_uhttpd-mod-lua', config)
 
     def test_full_image_exports_matching_symbols(self):
         mod = self.module()

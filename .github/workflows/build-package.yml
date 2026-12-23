@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: 'Allowlisted package (only procd; no firmware image)'
+        description: 'Allowlisted package (procd or uhttpd; no firmware image)'
         type: choice
         required: true
         default: procd
         options:
           - procd
+          - uhttpd
 
 permissions:
   contents: read
@@ -61,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: procd-forensics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.package }}-package-${{ github.run_id }}-${{ github.run_attempt }}
           path: package-artifacts/
           if-no-files-found: error
           retention-days: 30
