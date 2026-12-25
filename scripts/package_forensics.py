@@ -106,6 +106,9 @@ def apply_patch(tree):
     if 'PKG_RELEASE:=1\n' not in text:
         raise ValueError('unexpected procd release; refusing ambiguous patch application')
     makefile.write_text(text.replace('PKG_RELEASE:=1\n', 'PKG_RELEASE:=1.forensics1\n', 1))
+    # Image builds also carry the fixed uhttpd source (GHSA-788h-w5m4-j5xv):
+    # otherwise a sysupgrade would silently downgrade back to 2025-07-06.
+    bump_uhttpd(tree)
 
 
 def bump_uhttpd(tree):
@@ -437,6 +440,7 @@ def collect_image(tree, out):
              for p in (tree / 'feeds').glob('*') if p.is_dir() and (p / '.git').exists()}
     metadata = {'builder_commit': run(['git', 'rev-parse', 'HEAD'], ROOT),
                 'immortalwrt_commit': UPSTREAM, 'procd_source_commit': PROCD,
+                'uhttpd_source_commit': UHTTPD,
                 'resolved_feeds': feeds, 'package_control': fields,
                 'status': 'collected from image build; target runtime not tested'}
     (out / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
