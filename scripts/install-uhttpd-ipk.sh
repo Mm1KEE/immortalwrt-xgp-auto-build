@@ -13,7 +13,7 @@ UBUS_IPK_SHA='8e6678a7c302488a11f38a6628dcd87d6a789166d89991d5c31bea34cdbd3aae'
 UHTTPD_BIN_SHA='78dbcda030f2d8de14a292345cb9979a567101ac5cabab68668001ea81a19b4b'
 UBUS_SO_SHA='21a045a3b0305911b54faf4fae12cc5be66832cbb931a3b008118a608ab0537d'
 # Single-package build for GHSA-788h-w5m4-j5xv, copied onto the SSD share.
-IPK_DIR='/mnt/ssd0/hermes_arm64/workspace/tinker/02-data/uhttpd-pkg-51284569071'
+IPK_DIR='/mnt/ssd0/hermes_arm64/workspace/tinker/02-data/uhttpd-pkg-51295833679'
 UHTTPD_IPK="$IPK_DIR/uhttpd_${VERSION}_aarch64_generic.ipk"
 UBUS_IPK="$IPK_DIR/uhttpd-mod-ubus_${VERSION}_aarch64_generic.ipk"
 LOGDIR='/mnt/ssd0/hermes_arm64/logs'
@@ -113,6 +113,8 @@ install() {
     else
         cat "$backup/install.log"; fail 'Install failed; inspect package/backup state.'
     fi
+    cp "$backup/install.log" "$LOGDIR/uhttpd-install-$(date +%Y%m%d-%H%M%S).log" 2>/dev/null || true
+    chmod 644 "$LOGDIR"/uhttpd-install-*.log 2>/dev/null || true
     /etc/init.d/uhttpd restart > "$backup/restart.log" 2>&1 || { cat "$backup/restart.log"; fail 'uhttpd restart failed; restore from backup.'; }
     for pkg in uhttpd uhttpd-mod-ubus; do
         [ "$(installed_version "$pkg")" = "$VERSION" ] || fail "Installed version readback failed for $pkg."
