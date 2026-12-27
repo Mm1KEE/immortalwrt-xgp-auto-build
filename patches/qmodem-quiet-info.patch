@@ -1,0 +1,18 @@
+--- a/application/qmodem/files/usr/share/qmodem/vendor/quectel.sh
++++ b/application/qmodem/files/usr/share/qmodem/vendor/quectel.sh
+@@ -373,7 +373,6 @@
+ #基本信息
+ base_info()
+ {
+-    m_debug  "Quectel base info"
+ 
+     #Name（名称）
+     name=$(cmd_cgmm "$at_port" | sed -n '2p' | sed 's/\r//g')
+@@ -416,7 +415,6 @@
+ #SIM卡信息
+ sim_info()
+ {
+-    m_debug  "Quectel sim info"
+     
+     #SIM Slot（SIM卡卡槽）
+     sim_slot=$(quectel_get_sim_slot_value)

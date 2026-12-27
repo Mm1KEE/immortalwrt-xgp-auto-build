@@ -76,6 +76,7 @@ jobs:
           cp immortalwrt/bin/targets/rockchip/armv8/version.buildinfo release_assets/ || true
           cp immortalwrt/bin/targets/rockchip/armv8/sha256sums release_assets/ || true
           bash -c "cd immortalwrt && git log -n 30" > release_assets/recent_git.log
+          find immortalwrt/bin -name 'qmodem_3.3.0-*.ipk' -exec cp {} release_assets/ \; || true
       - name: Build with istore
         run: |
           ./build-istore.sh

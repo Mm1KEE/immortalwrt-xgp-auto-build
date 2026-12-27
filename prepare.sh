@@ -47,6 +47,8 @@ echo "update feeds"
 ./scripts/feeds update -a || { echo "update feeds failed"; exit 1; }
 echo "patch QModem CGPADDR IPv4 parsing"
 patch --batch --forward -d feeds/qmodem -p1 < ../patches/qmodem-cgpaddr-ipv4.patch || { echo "QModem CGPADDR patch failed"; exit 1; }
+echo "patch QModem quiet base/sim info"
+patch --batch --forward -d feeds/qmodem -p1 < ../patches/qmodem-quiet-info.patch || { echo "QModem quiet info patch failed"; exit 1; }
 echo "install feeds"
 ./scripts/feeds install -a || { echo "install feeds failed"; exit 1; }
 ./scripts/feeds install -a -f -p qmodem || { echo "install qmodem feeds failed"; exit 1; }
